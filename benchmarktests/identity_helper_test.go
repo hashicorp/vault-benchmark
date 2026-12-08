@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/vault/api"
 )
 
@@ -37,6 +38,71 @@ func fakeUserpass(t *testing.T, loginStatus int, loginBody string) *httptest.Ser
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
+}
+
+func TestObjectNamePrefix(t *testing.T) {
+	got := objectNamePrefix("identity_populate", "group", "run-123")
+	want := "identity_populate-group-run-123-"
+	if got != want {
+		t.Fatalf("objectNamePrefix() = %q, want %q", got, want)
+	}
+}
+
+func TestIdentityMetadataForBytesSplitsAtVaultLimit(t *testing.T) {
+	metadata := identityMetadataForBytes(1024)
+	if got, want := len(metadata), 2; got != want {
+		t.Fatalf("metadata entries = %d, want %d", got, want)
+	}
+
+	totalBytes := 0
+	for key, value := range metadata {
+		if !strings.HasPrefix(key, identityMetadataPayloadKey+"_") {
+			t.Errorf("metadata key %q does not use the payload prefix", key)
+		}
+		if len(value) > identityMetadataValueMaxBytes {
+			t.Errorf("metadata value %q is %d bytes, over the %d-byte limit", key, len(value), identityMetadataValueMaxBytes)
+		}
+		totalBytes += len(value)
+	}
+	if totalBytes != 1024 {
+		t.Fatalf("metadata payload size = %d, want 1024", totalBytes)
+	}
+}
+
+func TestIdentityParseConfigMetadataBytesPerEntity(t *testing.T) {
+	parsed, diags := hclparse.NewParser().ParseHCL([]byte(`config {
+		workload = "populate"
+		entity_count = 2
+		metadata_bytes_per_entity = 128
+	}`), "identity.hcl")
+	if diags.HasErrors() {
+		t.Fatalf("failed to parse identity config: %v", diags)
+	}
+
+	identity := &Identity{}
+	if err := identity.ParseConfig(parsed.Body); err != nil {
+		t.Fatalf("failed to decode identity config: %v", err)
+	}
+	if got, want := identity.config.MetadataBytesPerEntity, 128; got != want {
+		t.Fatalf("metadata_bytes_per_entity = %d, want %d", got, want)
+	}
+}
+
+func TestIdentityParseConfigRejectsNegativeMetadataBytesPerEntity(t *testing.T) {
+	parsed, diags := hclparse.NewParser().ParseHCL([]byte(`config {
+		workload = "populate"
+		entity_count = 2
+		metadata_bytes_per_entity = -1
+	}`), "identity.hcl")
+	if diags.HasErrors() {
+		t.Fatalf("failed to parse identity config: %v", diags)
+	}
+
+	identity := &Identity{}
+	err := identity.ParseConfig(parsed.Body)
+	if err == nil || !strings.Contains(err.Error(), "metadata_bytes_per_entity must be >= 0") {
+		t.Fatalf("expected metadata size validation error, got %v", err)
+	}
 }
 
 func TestValidateLogin(t *testing.T) {

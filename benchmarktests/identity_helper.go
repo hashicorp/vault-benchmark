@@ -8,18 +8,41 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/hashicorp/vault/api"
 )
 
 const userpassMountBase = "userpass"
 
+const identityMetadataValueMaxBytes = 512
+
+// identityMetadataForBytes returns a deterministic metadata payload split into
+// values within Vault's per-metadata-value size limit.
+func identityMetadataForBytes(totalBytes int) map[string]string {
+	if totalBytes <= 0 {
+		return map[string]string{}
+	}
+
+	metadata := make(map[string]string, (totalBytes+identityMetadataValueMaxBytes-1)/identityMetadataValueMaxBytes)
+	for index, remaining := 0, totalBytes; remaining > 0; index++ {
+		chunkSize := min(remaining, identityMetadataValueMaxBytes)
+		metadata[fmt.Sprintf("%s_%04d", identityMetadataPayloadKey, index)] = strings.Repeat("x", chunkSize)
+		remaining -= chunkSize
+	}
+	return metadata
+}
+
 func userpassMountPath(runID string) string {
 	return userpassMountBase + "-" + runID
 }
 
+func objectNamePrefix(mountName, typ, runID string) string {
+	return mountName + "-" + typ + "-" + runID + "-"
+}
+
 func objectName(mountName, typ, runID string, idx int) string {
-	return mountName + "-" + typ + "-" + runID + "-" + strconv.Itoa(idx)
+	return objectNamePrefix(mountName, typ, runID) + strconv.Itoa(idx)
 }
 
 // Slot 0 is the login mount (username == alias name); slots 1..N are bloat-only.
@@ -275,4 +298,3 @@ func configureAttack(cfg *IdentityConfig, runID string) (method, pathPrefix stri
 		return http.MethodGet, identityNoWorkloadPath
 	}
 }
-

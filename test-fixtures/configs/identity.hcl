@@ -15,8 +15,9 @@ cleanup       = true
 test "identity" "identity_populate" {
   weight = 25
   config {
-    workload     = "populate"
-    entity_count = 100
+    workload                 = "populate"
+    entity_count             = 100
+    metadata_bytes_per_entity = 128
   }
 }
 
