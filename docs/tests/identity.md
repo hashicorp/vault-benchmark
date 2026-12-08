@@ -13,6 +13,7 @@ selected `workload` during the attack phase.
   - `login` - Log in as randomly selected users from the login pool. Requires `login_users > 0` and `alias_count > 0`.
   - `group_read` - Read randomly selected groups by id. Requires `group_count > 0`.
 - `entity_count` `(int: 1000)` - Number of Identity entities to create during setup. Primary scale axis.
+- `metadata_bytes_per_entity` `(int: 0)` - Combined size in bytes of a deterministic metadata payload added to each entity as numbered `benchmark_payload_NNNN` values. Each value is at most 512 bytes. Zero disables metadata payloads. Use this to increase identity-record size without modeling application-specific fields.
 - `alias_count` `(int: 0)` - Total number of aliases to create across entities. Pairs with `login_users` to make entities loginable. When `alias_count > entity_count`, entities receive more than one alias (e.g. `alias_count = 3000` with `entity_count = 1000` gives 3 aliases per entity under `balanced`). The benchmark provisions one userpass auth mount per alias slot, so `ceil(alias_count / entity_count)` mounts are created. See also the optional `aliases` block below.
 - `login_users` `(int: 100)` - Sample of users verified at setup (and, for the `login` workload). This checks alias resolution is correct; leave it at the default unless you have a specific reason to change it -- corruption is typically systemic, so a small sample catches it about as reliably as a large one, independent of `entity_count`.
 - `group_count` `(int: 0)` - Number of internal groups to create; `0` creates none. Pairs with an optional `groups` block (see below) that controls how members are assigned.
@@ -219,3 +220,22 @@ test "identity" "identity_seed" {
   }
 }
 ```
+
+Add a fixed-size metadata payload to each entity:
+
+```hcl
+test "identity" "identity_metadata_bloat" {
+  weight = 100
+  config {
+    workload                 = "populate"
+    entity_count             = 1000
+    metadata_bytes_per_entity = 1024
+  }
+}
+```
+
+The payload is an ASCII string of `x` characters stored under numbered
+`benchmark_payload_NNNN` metadata keys. Values are split into chunks of at most
+512 bytes to comply with Vault's per-value metadata limit; their combined byte
+size equals `metadata_bytes_per_entity`. Increase that setting between runs to
+grow each entity while keeping the data shape constant.

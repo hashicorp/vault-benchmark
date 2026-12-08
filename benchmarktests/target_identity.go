@@ -22,14 +22,14 @@ import (
 const (
 	IdentityTestType = "identity"
 
-	identityPassword = "id-pw"
+	identityPassword           = "id-pw"
+	identityMetadataPayloadKey = "benchmark_payload"
 
 	identityWorkloadPopulate  = "populate"
 	identityWorkloadLogin     = "login"
 	identityWorkloadGroupRead = "group_read"
 
 	identityNoWorkloadPath = "/v1/sys/health"
-
 )
 
 func init() {
@@ -44,6 +44,7 @@ type Identity struct {
 	runID       string // per-run UUID; seeds every object name so each run is isolated
 	mountName   string
 	loginPrefix string // mountName + "-entity-" + runID + "-"; precomputed for Target hot path
+	metadata    map[string]string
 
 	loginBody  []byte
 	loginUsers int
@@ -56,8 +57,9 @@ type Identity struct {
 }
 
 type IdentityConfig struct {
-	Workload    string `hcl:"workload,optional"`
-	EntityCount int    `hcl:"entity_count,optional"`
+	Workload               string `hcl:"workload,optional"`
+	EntityCount            int    `hcl:"entity_count,optional"`
+	MetadataBytesPerEntity int    `hcl:"metadata_bytes_per_entity,optional"`
 
 	AliasCount int            `hcl:"alias_count,optional"`
 	Aliases    *AliasesConfig `hcl:"aliases,block"`
@@ -124,6 +126,9 @@ func (i *Identity) ParseConfig(body hcl.Body) error {
 	if c.EntityCount <= 0 {
 		return fmt.Errorf("entity_count must be greater than 0")
 	}
+	if c.MetadataBytesPerEntity < 0 {
+		return fmt.Errorf("metadata_bytes_per_entity must be >= 0")
+	}
 	if c.AliasCount < 0 {
 		return fmt.Errorf("alias_count must be >= 0")
 	}
@@ -172,6 +177,12 @@ func (i *Identity) Setup(client *api.Client, mountName string, topLevelConfig *T
 		runID:       runID,
 		loginPrefix: mountName + "-entity-" + runID + "-",
 		loginUsers:  i.loginUsers,
+		metadata:    identityMetadataForBytes(i.config.MetadataBytesPerEntity),
+	}
+	fmt.Printf("IDENTITY_ENTITY_PREFIX=%s\n", result.loginPrefix)
+	fmt.Printf("IDENTITY_METADATA_BYTES_PER_ENTITY=%d\n", i.config.MetadataBytesPerEntity)
+	if i.config.GroupCount > 0 {
+		fmt.Printf("IDENTITY_GROUP_PREFIX=%s\n", objectNamePrefix(mountName, "group", runID))
 	}
 
 	var aliasFill, aliasCap int
@@ -328,6 +339,9 @@ func (i *Identity) createEntities(client *api.Client, accessors []string, aliasF
 
 		body := map[string]any{
 			"name": name,
+		}
+		if i.config.MetadataBytesPerEntity > 0 {
+			body["metadata"] = i.metadata
 		}
 		if idx < polFill {
 			body["policies"] = selectPolicyNames(policyNames, idx, polSize)
